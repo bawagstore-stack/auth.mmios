@@ -1,207 +1,177 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 
-static NSString *const kAuthWorkerBaseURL = @"https://withered-dust-0ddf.bawagstore.workers.dev";
-static NSString *const kSavedKeyDefaults = @"BAWA_G_STORE_SAVED_KEY";
+static NSString *const kWorkerEndpoint = @"https://withered-dust-0ddf.workers.dev";
+static NSString *const kBackgroundImageURL = @"https://i.ibb.co/dJGhpB13/IMG-3466.jpg";
+static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
 
-@interface BawaAuthManager : NSObject
-+ (instancetype)shared;
-- (void)showLoginPromptIfNeeded;
-@end
+static void setMenuBackgroundFromURL(UIView *menuView, NSString *urlString) {
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (!url || !menuView) return;
 
-@implementation BawaAuthManager
+    menuView.clipsToBounds = YES;
 
-+ (instancetype)shared {
-    static BawaAuthManager *instance = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        instance = [[BawaAuthManager alloc] init];
-    });
-    return instance;
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url
+        completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+            if (error || !data) return;
+            UIImage *img = [UIImage imageWithData:data];
+            if (!img) return;
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIImageView *bgView = [[UIImageView alloc] initWithFrame:menuView.bounds];
+                bgView.image = img;
+                bgView.contentMode = UIViewContentModeScaleAspectFill;
+                bgView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                [menuView insertSubview:bgView atIndex:0];
+
+                UIView *overlay = [[UIView alloc] initWithFrame:menuView.bounds];
+                overlay.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.45];
+                overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                [menuView insertSubview:overlay aboveSubview:bgView];
+            });
+        }];
+    [task resume];
 }
 
-- (NSString *)deviceHWID {
-    NSUUID *vendorID = [[UIDevice currentDevice] identifierForVendor];
-    if (vendorID) {
-        return [vendorID UUIDString];
+static NSString *currentDeviceHWID(void) {
+    NSString *vendorID = [[[UIDevice currentDevice] identifierForVendor] UUIDString];
+    if (vendorID.length > 0) {
+        return vendorID;
     }
-    NSString *fallback = [[NSUserDefaults standardUserDefaults] stringForKey:@"BAWA_FALLBACK_HWID"];
-    if (!fallback) {
-        fallback = [[NSUUID UUID] UUIDString];
-        [[NSUserDefaults standardUserDefaults] setObject:fallback forKey:@"BAWA_FALLBACK_HWID"];
-        [[NSUserDefaults standardUserDefaults] synchronize];
-    }
-    return fallback;
+    return @"IOS-UNKNOWN-HWID";
 }
 
-- (UIViewController *)topViewController {
+static UIViewController *topViewController(void) {
     UIWindow *keyWindow = nil;
-    if (@available(iOS 13.0, *)) {
-        for (UIWindowScene *scene in [UIApplication sharedApplication].connectedScenes) {
-            if (scene.activationState == UISceneActivationStateForegroundActive) {
-                for (UIWindow *win in scene.windows) {
-                    if (win.isKeyWindow) {
-                        keyWindow = win;
-                        break;
-                    }
-                }
-            }
-            if (keyWindow) break;
+    for (UIWindow *window in [UIApplication sharedApplication].windows) {
+        if (window.isKeyWindow) {
+            keyWindow = window;
+            break;
         }
     }
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     if (!keyWindow) {
-        keyWindow = [UIApplication sharedApplication].keyWindow;
+        keyWindow = [UIApplication sharedApplication].windows.firstObject;
     }
-#pragma clang diagnostic pop
-
-    UIViewController *vc = keyWindow.rootViewController;
-    while (vc.presentedViewController) {
-        vc = vc.presentedViewController;
+    UIViewController *top = keyWindow.rootViewController;
+    while (top.presentedViewController) {
+        top = top.presentedViewController;
     }
-    return vc;
+    return top;
 }
 
-- (void)showAlertTitle:(NSString *)title message:(NSString *)message retry:(BOOL)canRetry {
+static void showSimpleAlert(NSString *title, NSString *message, void (^ _Nullable onDismiss)(void)) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIViewController *topVC = [self topViewController];
-        if (!topVC) return;
+        UIViewController *presenter = topViewController();
+        if (!presenter) return;
 
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
                                                                        message:message
                                                                 preferredStyle:UIAlertControllerStyleAlert];
-        if (canRetry) {
-            UIAlertAction *retryAction = [UIAlertAction actionWithTitle:@"Enter Key"
-                                                                  style:UIAlertActionStyleDefault
-                                                                handler:^(__unused UIAlertAction *action) {
-                [self presentKeyInputAlertWithPrefill:[[NSUserDefaults standardUserDefaults] stringForKey:kSavedKeyDefaults]];
-            }];
-            [alert addAction:retryAction];
-        }
-
-        UIAlertAction *exitAction = [UIAlertAction actionWithTitle:@"Close"
-                                                               style:UIAlertActionStyleDestructive
-                                                             handler:^(__unused UIAlertAction *action) {
-            exit(0);
-        }];
-        [alert addAction:exitAction];
-        [topVC presentViewController:alert animated:YES completion:nil];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK"
+                                                 style:UIAlertActionStyleDefault
+                                               handler:^(UIAlertAction * _Nonnull action) {
+                                                   if (onDismiss) onDismiss();
+                                               }]];
+        [presenter presentViewController:alert animated:YES completion:nil];
     });
 }
 
-- (void)presentKeyInputAlertWithPrefill:(NSString *)prefill {
+static void verifyKeyWithServer(NSString *licenseKey, void (^completion)(BOOL ok, NSString *statusMessage)) {
+    NSString *trimmed = [licenseKey stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        completion(NO, @"Key khali nahi honi chahiye.");
+        return;
+    }
+
+    NSURL *url = [NSURL URLWithString:kWorkerEndpoint];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = @"POST";
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+
+    NSDictionary *payload = @{
+        @"key": trimmed,
+        @"hwid": currentDeviceHWID()
+    };
+    NSData *bodyData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+    request.HTTPBody = bodyData;
+
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request
+        completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+            if (error || !data) {
+                completion(NO, @"Server se connect nahi ho saka.");
+                return;
+            }
+
+            NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            BOOL valid = [json[@"valid"] boolValue] || [json[@"success"] boolValue];
+            NSString *msg = json[@"message"] ?: (valid ? @"Verified" : @"Access Denied");
+
+            if (valid) {
+                [[NSUserDefaults standardUserDefaults] setObject:trimmed forKey:kSavedKeyPref];
+                [[NSUserDefaults standardUserDefaults] synchronize];
+            }
+            completion(valid, msg);
+        }];
+    [task resume];
+}
+
+static void presentBawaAuthMenu(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIViewController *topVC = [self topViewController];
-        if (!topVC) {
+        UIViewController *presenter = topViewController();
+        if (!presenter) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                [self presentKeyInputAlertWithPrefill:prefill];
+                presentBawaAuthMenu();
             });
             return;
         }
 
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"BAWA G STORE"
-                                                                       message:@"Enter your access key to continue"
+                                                                       message:[NSString stringWithFormat:@"Device: %@", currentDeviceHWID()]
                                                                 preferredStyle:UIAlertControllerStyleAlert];
 
+        NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:kSavedKeyPref];
         [alert addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-            textField.placeholder = @"Bawa-G-Store-XXXX";
-            textField.text = prefill ?: @"";
+            textField.placeholder = @"Enter License Key";
+            textField.text = savedKey.length > 0 ? savedKey : @"Bawa-G-Store-718-01-A";
             textField.clearButtonMode = UITextFieldViewModeWhileEditing;
-            textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
-            textField.autocorrectionType = UITextAutocorrectionTypeNo;
         }];
 
-        UIAlertAction *verifyAction = [UIAlertAction actionWithTitle:@"Verify"
-                                                               style:UIAlertActionStyleDefault
-                                                             handler:^(__unused UIAlertAction *action) {
-            NSString *enteredKey = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if (enteredKey.length == 0) {
-                [self showAlertTitle:@"Missing Key" message:@"Please enter a valid license key." retry:YES];
-                return;
-            }
-            [self verifyKey:enteredKey hwid:[self deviceHWID]];
-        }];
+        // Alert container view par background image apply karna
+        UIView *menuContainer = alert.view.subviews.firstObject;
+        if (menuContainer) {
+            setMenuBackgroundFromURL(menuContainer, kBackgroundImageURL);
+        }
 
-        UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"Exit"
-                                                               style:UIAlertActionStyleCancel
-                                                             handler:^(__unused UIAlertAction *action) {
-            exit(0);
-        }];
+        UIAlertAction *verifyAction = [UIAlertAction actionWithTitle:@"VERIFY & UNLOCK"
+                                                             style:UIAlertActionStyleDefault
+                                                           handler:^(UIAlertAction * _Nonnull action) {
+                                                               NSString *enteredKey = alert.textFields.firstObject.text ?: @"";
+                                                               verifyKeyWithServer(enteredKey, ^(BOOL ok, NSString *statusMessage) {
+                                                                   if (ok) {
+                                                                       showSimpleAlert(@"BAWA G STORE", statusMessage, nil);
+                                                                   } else {
+                                                                       showSimpleAlert(@"Access Denied", statusMessage, ^{
+                                                                           presentBawaAuthMenu();
+                                                                       });
+                                                                   }
+                                                               });
+                                                           }];
+
+        UIAlertAction *exitAction = [UIAlertAction actionWithTitle:@"EXIT"
+                                                           style:UIAlertActionStyleDestructive
+                                                         handler:^(UIAlertAction * _Nonnull action) {
+                                                             exit(0);
+                                                         }];
 
         [alert addAction:verifyAction];
-        [alert addAction:cancelAction];
-        [topVC presentViewController:alert animated:YES completion:nil];
+        [alert addAction:exitAction];
+        [presenter presentViewController:alert animated:YES completion:nil];
     });
 }
-
-- (void)verifyKey:(NSString *)key hwid:(NSString *)hwid {
-    NSURLComponents *components = [NSURLComponents componentsWithString:kAuthWorkerBaseURL];
-    components.queryItems = @[
-        [NSURLQueryItem queryItemWithName:@"key" value:key],
-        [NSURLQueryItem queryItemWithName:@"hwid" value:hwid]
-    ];
-
-    NSURL *url = components.URL;
-    if (!url) {
-        [self showAlertTitle:@"Auth Error" message:@"Invalid verification endpoint." retry:YES];
-        return;
-    }
-
-    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url
-                                                           completionHandler:^(NSData * _Nullable data,
-                                                                               NSURLResponse * _Nullable response,
-                                                                               NSError * _Nullable error) {
-        if (error || !data) {
-            [self showAlertTitle:@"Network Error" message:@"Unable to reach authentication server." retry:YES];
-            return;
-        }
-
-        NSError *jsonError = nil;
-        NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
-        if (jsonError || ![json isKindOfClass:[NSDictionary class]]) {
-            [self showAlertTitle:@"Server Error" message:@"Invalid response from server." retry:YES];
-            return;
-        }
-
-        NSString *status = [json[@"status"] isKindOfClass:[NSString class]] ? json[@"status"] : @"";
-        NSString *message = [json[@"message"] isKindOfClass:[NSString class]] ? json[@"message"] : @"Authentication failed";
-
-        if ([status isEqualToString:@"success"]) {
-            [[NSUserDefaults standardUserDefaults] setObject:key forKey:kSavedKeyDefaults];
-            [[NSUserDefaults standardUserDefaults] synchronize];
-
-            dispatch_async(dispatch_get_main_queue(), ^{
-                UIViewController *topVC = [self topViewController];
-                if (topVC) {
-                    UIAlertController *okAlert = [UIAlertController alertControllerWithTitle:@"Verified"
-                                                                                     message:@"Welcome to BAWA G STORE!"
-                                                                              preferredStyle:UIAlertControllerStyleAlert];
-                    [okAlert addAction:[UIAlertAction actionWithTitle:@"Continue" style:UIAlertActionStyleDefault handler:nil]];
-                    [topVC presentViewController:okAlert animated:YES completion:nil];
-                }
-            });
-        } else {
-            [self showAlertTitle:@"Access Denied" message:message retry:YES];
-        }
-    }];
-    [task resume];
-}
-
-- (void)showLoginPromptIfNeeded {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:kSavedKeyDefaults];
-        if (savedKey.length > 0) {
-            [self verifyKey:savedKey hwid:[self deviceHWID]];
-        } else {
-            [self presentKeyInputAlertWithPrefill:@""];
-        }
-    });
-}
-
-@end
 
 __attribute__((constructor))
-static void bawa_dylib_init(void) {
-    [[BawaAuthManager shared] showLoginPromptIfNeeded];
+static void bawaAuthInit(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        presentBawaAuthMenu();
+    });
 }
