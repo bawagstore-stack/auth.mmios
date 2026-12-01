@@ -2,7 +2,7 @@
 #import <UIKit/UIKit.h>
 
 static NSString *const kWorkerEndpoint = @"https://withered-dust-0ddf.workers.dev";
-static NSString *const kBackgroundImageURL = @"https://github.com/bawagstore-stack/auth.mmios/blob/3655a69783018de133977d6fad6641af91fbc9e4/IMG_3524.jpeg
+static NSString *const kBackgroundImageURL = @"https://github.com/bawagstore-stack/auth.mmios/blob/3655a69783018de133977d6fad6641af91fbc9e4/IMG_3524.jpeg";
 static NSString *const kGetKeyURL = @"https://bawag.store";
 static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
 
