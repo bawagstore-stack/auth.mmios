@@ -3,13 +3,30 @@
 
 static NSString *const kWorkerEndpoint = @"https://withered-dust-0ddf.workers.dev";
 static NSString *const kBackgroundImageURL = @"https://i.ibb.co/dJGhpB13/IMG-3466.jpg";
+static NSString *const kGetKeyURL = @"https://bawag.store";
 static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
 
-static void setMenuBackgroundFromURL(UIView *menuView, NSString *urlString) {
-    NSURL *url = [NSURL URLWithString:urlString];
-    if (!url || !menuView) return;
+@interface BawaAuthOverlayController : UIViewController <UITextFieldDelegate>
+@property (nonatomic, strong) UIImageView *bgImageView;
+@property (nonatomic, strong) UITextField *keyField;
+@property (nonatomic, strong) UIButton *loginButton;
+@property (nonatomic, strong) UIButton *getKeyButton;
+@property (nonatomic, strong) UILabel *statusLabel;
+@end
 
-    menuView.clipsToBounds = YES;
+@implementation BawaAuthOverlayController
+
+- (NSString *)currentDeviceHWID {
+    NSString *vendorID = [[[UIDevice currentDevice] identifierForVendor] UUIDString];
+    if (vendorID.length > 0) {
+        return vendorID;
+    }
+    return @"IOS-UNKNOWN-HWID";
+}
+
+- (void)loadBackgroundImage {
+    NSURL *url = [NSURL URLWithString:kBackgroundImageURL];
+    if (!url) return;
 
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url
         completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
@@ -18,34 +35,174 @@ static void setMenuBackgroundFromURL(UIView *menuView, NSString *urlString) {
             if (!img) return;
 
             dispatch_async(dispatch_get_main_queue(), ^{
-                UIImageView *bgView = [[UIImageView alloc] initWithFrame:menuView.bounds];
-                bgView.image = img;
-                bgView.contentMode = UIViewContentModeScaleAspectFill;
-                bgView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-                [menuView insertSubview:bgView atIndex:0];
-
-                UIView *overlay = [[UIView alloc] initWithFrame:menuView.bounds];
-                overlay.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.45];
-                overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-                [menuView insertSubview:overlay aboveSubview:bgView];
+                self.bgImageView.image = img;
             });
         }];
     [task resume];
 }
 
-static NSString *currentDeviceHWID(void) {
-    NSString *vendorID = [[[UIDevice currentDevice] identifierForVendor] UUIDString];
-    if (vendorID.length > 0) {
-        return vendorID;
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor clearColor];
+
+    // Full-screen background image (no black overlay)
+    self.bgImageView = [[UIImageView alloc] initWithFrame:self.view.bounds];
+    self.bgImageView.contentMode = UIViewContentModeScaleAspectFill;
+    self.bgImageView.clipsToBounds = YES;
+    self.bgImageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:self.bgImageView];
+    [self loadBackgroundImage];
+
+    // Center transparent key field
+    CGFloat w = MIN(self.view.bounds.size.width - 56.0, 340.0);
+    CGFloat centerY = self.view.bounds.size.height * 0.5;
+
+    self.keyField = [[UITextField alloc] initWithFrame:CGRectMake((self.view.bounds.size.width - w) * 0.5,
+                                                                 centerY - 24.0,
+                                                                 w,
+                                                                 48.0)];
+    self.keyField.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+                                     UIViewAutoresizingFlexibleRightMargin |
+                                     UIViewAutoresizingFlexibleTopMargin |
+                                     UIViewAutoresizingFlexibleBottomMargin;
+    self.keyField.delegate = self;
+    self.keyField.backgroundColor = [UIColor clearColor];
+    self.keyField.textColor = [UIColor whiteColor];
+    self.keyField.tintColor = [UIColor whiteColor];
+    self.keyField.textAlignment = NSTextAlignmentCenter;
+    self.keyField.returnKeyType = UIReturnKeyDone;
+    self.keyField.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.keyField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.keyField.layer.cornerRadius = 10.0;
+    self.keyField.layer.borderWidth = 1.2;
+    self.keyField.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.8].CGColor;
+    self.keyField.attributedPlaceholder = [[NSAttributedString alloc]
+        initWithString:@"Enter Key"
+            attributes:@{NSForegroundColorAttributeName: [[UIColor whiteColor] colorWithAlphaComponent:0.75]}];
+
+    NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:kSavedKeyPref];
+    if (savedKey.length > 0) {
+        self.keyField.text = savedKey;
     }
-    return @"IOS-UNKNOWN-HWID";
+    [self.view addSubview:self.keyField];
+
+    // Optional subtle status line right below key field (empty until needed)
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake((self.view.bounds.size.width - w) * 0.5,
+                                                                   CGRectGetMaxY(self.keyField.frame) + 8.0,
+                                                                   w,
+                                                                   22.0)];
+    self.statusLabel.autoresizingMask = self.keyField.autoresizingMask;
+    self.statusLabel.textAlignment = NSTextAlignmentCenter;
+    self.statusLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
+    self.statusLabel.textColor = [UIColor whiteColor];
+    [self.view addSubview:self.statusLabel];
+
+    // Two transparent buttons below: Login & Get Key
+    CGFloat spacing = 12.0;
+    CGFloat btnWidth = (w - spacing) * 0.5;
+    CGFloat btnY = CGRectGetMaxY(self.statusLabel.frame) + 12.0;
+
+    self.loginButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.loginButton.frame = CGRectMake((self.view.bounds.size.width - w) * 0.5, btnY, btnWidth, 44.0);
+    self.loginButton.autoresizingMask = self.keyField.autoresizingMask;
+    self.loginButton.backgroundColor = [UIColor clearColor];
+    [self.loginButton setTitle:@"Login" forState:UIControlStateNormal];
+    [self.loginButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.loginButton.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    self.loginButton.layer.cornerRadius = 10.0;
+    self.loginButton.layer.borderWidth = 1.2;
+    self.loginButton.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.8].CGColor;
+    [self.loginButton addTarget:self action:@selector(onLoginTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.loginButton];
+
+    self.getKeyButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.getKeyButton.frame = CGRectMake(CGRectGetMaxX(self.loginButton.frame) + spacing, btnY, btnWidth, 44.0);
+    self.getKeyButton.autoresizingMask = self.keyField.autoresizingMask;
+    self.getKeyButton.backgroundColor = [UIColor clearColor];
+    [self.getKeyButton setTitle:@"Get Key" forState:UIControlStateNormal];
+    [self.getKeyButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.getKeyButton.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    self.getKeyButton.layer.cornerRadius = 10.0;
+    self.getKeyButton.layer.borderWidth = 1.2;
+    self.getKeyButton.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.8].CGColor;
+    [self.getKeyButton addTarget:self action:@selector(onGetKeyTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.getKeyButton];
+
+    UITapGestureRecognizer *tapDismiss = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissKeyboard)];
+    tapDismiss.cancelsTouchesInView = NO;
+    [self.view addGestureRecognizer:tapDismiss];
 }
 
-static UIViewController *topViewController(void) {
+- (void)dismissKeyboard {
+    [self.view endEditing:YES];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    [textField resignFirstResponder];
+    [self onLoginTapped];
+    return YES;
+}
+
+- (void)onGetKeyTapped {
+    NSURL *url = [NSURL URLWithString:kGetKeyURL];
+    if (!url) return;
+    [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+}
+
+- (void)onLoginTapped {
+    [self dismissKeyboard];
+    NSString *entered = [self.keyField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (entered.length == 0) {
+        self.statusLabel.text = @"Enter key first";
+        return;
+    }
+
+    self.statusLabel.text = @"Checking...";
+    self.loginButton.enabled = NO;
+
+    NSURL *url = [NSURL URLWithString:kWorkerEndpoint];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = @"POST";
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+
+    NSDictionary *payload = @{
+        @"key": entered,
+        @"hwid": [self currentDeviceHWID]
+    };
+    request.HTTPBody = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request
+        completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.loginButton.enabled = YES;
+                if (error || !data) {
+                    self.statusLabel.text = @"Connection failed";
+                    return;
+                }
+
+                NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                BOOL valid = [json[@"valid"] boolValue] || [json[@"success"] boolValue];
+                NSString *msg = json[@"message"] ?: (valid ? @"Verified" : @"Access Denied");
+
+                if (valid) {
+                    [[NSUserDefaults standardUserDefaults] setObject:entered forKey:kSavedKeyPref];
+                    [[NSUserDefaults standardUserDefaults] synchronize];
+                    [self dismissViewControllerAnimated:YES completion:nil];
+                } else {
+                    self.statusLabel.text = msg;
+                }
+            });
+        }];
+    [task resume];
+}
+
+@end
+
+static UIViewController *bawaTopVC(void) {
     UIWindow *keyWindow = nil;
-    for (UIWindow *window in [UIApplication sharedApplication].windows) {
-        if (window.isKeyWindow) {
-            keyWindow = window;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.isKeyWindow) {
+            keyWindow = w;
             break;
         }
     }
@@ -59,119 +216,25 @@ static UIViewController *topViewController(void) {
     return top;
 }
 
-static void showSimpleAlert(NSString *title, NSString *message, void (^ _Nullable onDismiss)(void)) {
+static void presentBawaAuthScreen(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIViewController *presenter = topViewController();
-        if (!presenter) return;
-
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
-                                                                       message:message
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                                 style:UIAlertActionStyleDefault
-                                               handler:^(UIAlertAction * _Nonnull action) {
-                                                   if (onDismiss) onDismiss();
-                                               }]];
-        [presenter presentViewController:alert animated:YES completion:nil];
-    });
-}
-
-static void verifyKeyWithServer(NSString *licenseKey, void (^completion)(BOOL ok, NSString *statusMessage)) {
-    NSString *trimmed = [licenseKey stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (trimmed.length == 0) {
-        completion(NO, @"Key khali nahi honi chahiye.");
-        return;
-    }
-
-    NSURL *url = [NSURL URLWithString:kWorkerEndpoint];
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-    request.HTTPMethod = @"POST";
-    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-
-    NSDictionary *payload = @{
-        @"key": trimmed,
-        @"hwid": currentDeviceHWID()
-    };
-    NSData *bodyData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
-    request.HTTPBody = bodyData;
-
-    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request
-        completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
-            if (error || !data) {
-                completion(NO, @"Server se connect nahi ho saka.");
-                return;
-            }
-
-            NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-            BOOL valid = [json[@"valid"] boolValue] || [json[@"success"] boolValue];
-            NSString *msg = json[@"message"] ?: (valid ? @"Verified" : @"Access Denied");
-
-            if (valid) {
-                [[NSUserDefaults standardUserDefaults] setObject:trimmed forKey:kSavedKeyPref];
-                [[NSUserDefaults standardUserDefaults] synchronize];
-            }
-            completion(valid, msg);
-        }];
-    [task resume];
-}
-
-static void presentBawaAuthMenu(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIViewController *presenter = topViewController();
+        UIViewController *presenter = bawaTopVC();
         if (!presenter) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                presentBawaAuthMenu();
+                presentBawaAuthScreen();
             });
             return;
         }
 
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"BAWA G STORE"
-                                                                       message:[NSString stringWithFormat:@"Device: %@", currentDeviceHWID()]
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-
-        NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:kSavedKeyPref];
-        [alert addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-            textField.placeholder = @"Enter License Key";
-            textField.text = savedKey.length > 0 ? savedKey : @"Bawa-G-Store-718-01-A";
-            textField.clearButtonMode = UITextFieldViewModeWhileEditing;
-        }];
-
-        // Alert container view par background image apply karna
-        UIView *menuContainer = alert.view.subviews.firstObject;
-        if (menuContainer) {
-            setMenuBackgroundFromURL(menuContainer, kBackgroundImageURL);
-        }
-
-        UIAlertAction *verifyAction = [UIAlertAction actionWithTitle:@"VERIFY & UNLOCK"
-                                                             style:UIAlertActionStyleDefault
-                                                           handler:^(UIAlertAction * _Nonnull action) {
-                                                               NSString *enteredKey = alert.textFields.firstObject.text ?: @"";
-                                                               verifyKeyWithServer(enteredKey, ^(BOOL ok, NSString *statusMessage) {
-                                                                   if (ok) {
-                                                                       showSimpleAlert(@"BAWA G STORE", statusMessage, nil);
-                                                                   } else {
-                                                                       showSimpleAlert(@"Access Denied", statusMessage, ^{
-                                                                           presentBawaAuthMenu();
-                                                                       });
-                                                                   }
-                                                               });
-                                                           }];
-
-        UIAlertAction *exitAction = [UIAlertAction actionWithTitle:@"EXIT"
-                                                           style:UIAlertActionStyleDestructive
-                                                         handler:^(UIAlertAction * _Nonnull action) {
-                                                             exit(0);
-                                                         }];
-
-        [alert addAction:verifyAction];
-        [alert addAction:exitAction];
-        [presenter presentViewController:alert animated:YES completion:nil];
+        BawaAuthOverlayController *vc = [[BawaAuthOverlayController alloc] init];
+        vc.modalPresentationStyle = UIModalPresentationFullScreen;
+        [presenter presentViewController:vc animated:NO completion:nil];
     });
 }
 
 __attribute__((constructor))
 static void bawaAuthInit(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        presentBawaAuthMenu();
+        presentBawaAuthScreen();
     });
 }
