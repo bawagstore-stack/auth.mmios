@@ -1,0 +1,42 @@
+name: Build iOS Auth Dylib
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate iOS SDK
+        id: sdk
+        run: |
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK_PATH=$SDK_PATH" >> "$GITHUB_OUTPUT"
+          echo "Using iOS SDK: $SDK_PATH"
+
+      - name: Compile BawaAuth.dylib for arm64
+        run: |
+          clang++ \
+            -fobjc-arc \
+            -dynamiclib \
+            -arch arm64 \
+            -miphoneos-version-min=14.0 \
+            -isysroot "${{ steps.sdk.outputs.SDK_PATH }}" \
+            -framework Foundation \
+            -framework UIKit \
+            auth.mm \
+            -o BawaAuth.dylib
+          file BawaAuth.dylib
+          otool -L BawaAuth.dylib
+
+      - name: Upload Dylib Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BawaAuth-dylib-arm64
+          path: BawaAuth.dylib
