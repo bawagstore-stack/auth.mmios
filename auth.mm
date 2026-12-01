@@ -56,11 +56,13 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     // Center transparent key field
     CGFloat w = MIN(self.view.bounds.size.width - 56.0, 340.0);
     CGFloat centerY = self.view.bounds.size.height * 0.5;
+    CGFloat fieldY = centerY - 24.0;
+    CGFloat fieldHeight = 48.0;
 
     self.keyField = [[UITextField alloc] initWithFrame:CGRectMake((self.view.bounds.size.width - w) * 0.5,
-                                                                 centerY - 24.0,
+                                                                 fieldY,
                                                                  w,
-                                                                 48.0)];
+                                                                 fieldHeight)];
     self.keyField.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
                                      UIViewAutoresizingFlexibleRightMargin |
                                      UIViewAutoresizingFlexibleTopMargin |
@@ -86,11 +88,14 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     }
     [self.view addSubview:self.keyField];
 
-    // Optional subtle status line right below key field (empty until needed)
+    // Status line right below key field (empty until needed)
+    CGFloat statusY = fieldY + fieldHeight + 8.0;
+    CGFloat statusHeight = 22.0;
+
     self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake((self.view.bounds.size.width - w) * 0.5,
-                                                                   CGRectGetMaxY(self.keyField.frame) + 8.0,
+                                                                   statusY,
                                                                    w,
-                                                                   22.0)];
+                                                                   statusHeight)];
     self.statusLabel.autoresizingMask = self.keyField.autoresizingMask;
     self.statusLabel.textAlignment = NSTextAlignmentCenter;
     self.statusLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
@@ -100,10 +105,11 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     // Two transparent buttons below: Login & Get Key
     CGFloat spacing = 12.0;
     CGFloat btnWidth = (w - spacing) * 0.5;
-    CGFloat btnY = CGRectGetMaxY(self.statusLabel.frame) + 12.0;
+    CGFloat btnY = statusY + statusHeight + 12.0;
+    CGFloat leftX = (self.view.bounds.size.width - w) * 0.5;
 
     self.loginButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.loginButton.frame = CGRectMake((self.view.bounds.size.width - w) * 0.5, btnY, btnWidth, 44.0);
+    self.loginButton.frame = CGRectMake(leftX, btnY, btnWidth, 44.0);
     self.loginButton.autoresizingMask = self.keyField.autoresizingMask;
     self.loginButton.backgroundColor = [UIColor clearColor];
     [self.loginButton setTitle:@"Login" forState:UIControlStateNormal];
@@ -116,7 +122,7 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     [self.view addSubview:self.loginButton];
 
     self.getKeyButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.getKeyButton.frame = CGRectMake(CGRectGetMaxX(self.loginButton.frame) + spacing, btnY, btnWidth, 44.0);
+    self.getKeyButton.frame = CGRectMake(leftX + btnWidth + spacing, btnY, btnWidth, 44.0);
     self.getKeyButton.autoresizingMask = self.keyField.autoresizingMask;
     self.getKeyButton.backgroundColor = [UIColor clearColor];
     [self.getKeyButton setTitle:@"Get Key" forState:UIControlStateNormal];
