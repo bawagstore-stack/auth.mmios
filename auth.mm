@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 
-static NSString *const kWorkerEndpoint = @"https://withered-dust-0ddf.workers.dev";
+static NSString *const kWorkerEndpoint = @"https://withered-dust-0ddf.bawagstore.workers.dev";
 static NSString *const kBackgroundImageURL = @"https://raw.githubusercontent.com/bawagstore-stack/auth.mmios/main/IMG_3524.jpeg?raw=true";
 static NSString *const kGetKeyURL = @"https://bawag.store";
 static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
@@ -53,7 +53,6 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor blackColor];
 
-    // Full-screen background image
     self.bgImageView = [[UIImageView alloc] initWithFrame:self.view.bounds];
     self.bgImageView.contentMode = UIViewContentModeScaleAspectFill;
     self.bgImageView.clipsToBounds = YES;
@@ -61,7 +60,6 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     [self.view addSubview:self.bgImageView];
     [self loadBackgroundImage];
 
-    // Center transparent key field
     CGFloat w = MIN(self.view.bounds.size.width - 56.0, 340.0);
     CGFloat centerY = self.view.bounds.size.height * 0.5;
     CGFloat fieldY = centerY - 24.0;
@@ -96,7 +94,6 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     }
     [self.view addSubview:self.keyField];
 
-    // Status line right below key field (empty until needed)
     CGFloat statusY = fieldY + fieldHeight + 8.0;
     CGFloat statusHeight = 24.0;
 
@@ -113,7 +110,6 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     self.statusLabel.textColor = [UIColor whiteColor];
     [self.view addSubview:self.statusLabel];
 
-    // Two transparent buttons below: Login & Get Key
     CGFloat spacing = 12.0;
     CGFloat btnWidth = (w - spacing) * 0.5;
     CGFloat btnY = statusY + statusHeight + 12.0;
@@ -177,7 +173,9 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     self.statusLabel.text = @"Checking...";
     self.loginButton.enabled = NO;
 
-    NSURL *url = [NSURL URLWithString:kWorkerEndpoint];
+    NSString *base = [kWorkerEndpoint stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]];
+    NSString *verifyURLString = [NSString stringWithFormat:@"%@/verify", base];
+    NSURL *url = [NSURL URLWithString:verifyURLString];
     if (!url) {
         self.loginButton.enabled = YES;
         self.statusLabel.text = @"Invalid endpoint URL";
