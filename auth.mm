@@ -28,14 +28,22 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     NSURL *url = [NSURL URLWithString:kBackgroundImageURL];
     if (!url) return;
 
-    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url
-        completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
-            if (error || !data) return;
-            UIImage *img = [UIImage imageWithData:data];
-            if (!img) return;
+    NSURLSessionConfiguration *imgConfig = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    imgConfig.timeoutIntervalForRequest = 15.0;
+    imgConfig.timeoutIntervalForResource = 20.0;
+    NSURLSession *imgSession = [NSURLSession sessionWithConfiguration:imgConfig];
 
-            dispatch_async(dispatch_get_main_queue(), ^{
-                self.bgImageView.image = img;
+    NSURLSessionDataTask *task = [imgSession dataTaskWithURL:url
+        completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+            if (error || !data || data.length == 0) return;
+
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                UIImage *img = [UIImage imageWithData:data];
+                if (!img) return;
+
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    self.bgImageView.image = img;
+                });
             });
         }];
     [task resume];
@@ -43,9 +51,9 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor clearColor];
+    self.view.backgroundColor = [UIColor blackColor];
 
-    // Full-screen background image (no black overlay)
+    // Full-screen background image
     self.bgImageView = [[UIImageView alloc] initWithFrame:self.view.bounds];
     self.bgImageView.contentMode = UIViewContentModeScaleAspectFill;
     self.bgImageView.clipsToBounds = YES;
@@ -74,7 +82,7 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     self.keyField.textAlignment = NSTextAlignmentCenter;
     self.keyField.returnKeyType = UIReturnKeyDone;
     self.keyField.autocorrectionType = UITextAutocorrectionTypeNo;
-    self.keyField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.keyField.autocapitalizationType = UITextAutapitalizationTypeNone;
     self.keyField.layer.cornerRadius = 10.0;
     self.keyField.layer.borderWidth = 1.2;
     self.keyField.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.8].CGColor;
@@ -90,7 +98,7 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
 
     // Status line right below key field (empty until needed)
     CGFloat statusY = fieldY + fieldHeight + 8.0;
-    CGFloat statusHeight = 22.0;
+    CGFloat statusHeight = 24.0;
 
     self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake((self.view.bounds.size.width - w) * 0.5,
                                                                    statusY,
@@ -98,6 +106,9 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
                                                                    statusHeight)];
     self.statusLabel.autoresizingMask = self.keyField.autoresizingMask;
     self.statusLabel.textAlignment = NSTextAlignmentCenter;
+    self.statusLabel.numberOfLines = 2;
+    self.statusLabel.adjustsFontSizeToFitWidth = YES;
+    self.statusLabel.minimumScaleFactor = 0.75;
     self.statusLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
     self.statusLabel.textColor = [UIColor whiteColor];
     [self.view addSubview:self.statusLabel];
@@ -167,28 +178,73 @@ static NSString *const kSavedKeyPref = @"BawaGStore_SavedLicenseKey";
     self.loginButton.enabled = NO;
 
     NSURL *url = [NSURL URLWithString:kWorkerEndpoint];
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    if (!url) {
+        self.loginButton.enabled = YES;
+        self.statusLabel.text = @"Invalid endpoint URL";
+        return;
+    }
+
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+                                                           cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                       timeoutInterval:15.0];
     request.HTTPMethod = @"POST";
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
 
     NSDictionary *payload = @{
         @"key": entered,
         @"hwid": [self currentDeviceHWID]
     };
-    request.HTTPBody = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
 
-    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request
+    NSError *bodyError = nil;
+    NSData *bodyData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:&bodyError];
+    if (bodyError || !bodyData) {
+        self.loginButton.enabled = YES;
+        self.statusLabel.text = @"Payload error";
+        return;
+    }
+    request.HTTPBody = bodyData;
+
+    NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    config.timeoutIntervalForRequest = 15.0;
+    config.timeoutIntervalForResource = 20.0;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:config];
+
+    NSURLSessionDataTask *task = [session dataTaskWithRequest:request
         completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.loginButton.enabled = YES;
-                if (error || !data) {
-                    self.statusLabel.text = @"Connection failed";
+
+                if (error) {
+                    self.statusLabel.text = [NSString stringWithFormat:@"Connection failed (%ld)", (long)error.code];
                     return;
                 }
 
-                NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-                BOOL valid = [json[@"valid"] boolValue] || [json[@"success"] boolValue];
-                NSString *msg = json[@"message"] ?: (valid ? @"Verified" : @"Access Denied");
+                NSHTTPURLResponse *httpResp = (NSHTTPURLResponse *)response;
+                if (httpResp && (httpResp.statusCode < 200 || httpResp.statusCode >= 300)) {
+                    self.statusLabel.text = [NSString stringWithFormat:@"Server error (%ld)", (long)httpResp.statusCode];
+                    return;
+                }
+
+                if (!data || data.length == 0) {
+                    self.statusLabel.text = @"Empty response";
+                    return;
+                }
+
+                NSError *jsonError = nil;
+                id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
+                if (jsonError || ![parsed isKindOfClass:[NSDictionary class]]) {
+                    self.statusLabel.text = @"Invalid server response";
+                    return;
+                }
+
+                NSDictionary *json = (NSDictionary *)parsed;
+                BOOL valid = ([json[@"valid"] respondsToSelector:@selector(boolValue)] && [json[@"valid"] boolValue]) ||
+                             ([json[@"success"] respondsToSelector:@selector(boolValue)] && [json[@"success"] boolValue]);
+
+                NSString *msg = [json[@"message"] isKindOfClass:[NSString class]]
+                    ? json[@"message"]
+                    : (valid ? @"Verified" : @"Access Denied");
 
                 if (valid) {
                     [[NSUserDefaults standardUserDefaults] setObject:entered forKey:kSavedKeyPref];
